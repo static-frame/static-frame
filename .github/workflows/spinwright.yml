@@ -1,22 +1,27 @@
-# Spinwright caller workflow — drop this at .github/workflows/spinwright.yml
-# in the target repo.
+# Spinwright caller workflow for static-frame.
 #
-# This is a thin caller stub that delegates the actual pipeline to spinwright's
-# reusable workflow at <owner>/spinwright/.github/workflows/optimize.yml.
-# Spinwright owns the pipeline definition; you own the inputs and secrets.
+# A thin caller stub that delegates the pipeline to spinwright's reusable
+# workflow (spinwright/spinwright/.github/workflows/optimize.yml). Spinwright
+# owns the pipeline definition; this file owns the inputs and secrets.
 #
-# Required repository secrets (only the one(s) for your chosen model):
-#   ANTHROPIC_API_KEY  — required if model is `anthropic/...` (or bare `claude-*`).
-#   OPENAI_API_KEY     — required if model is `openai/...` (or bare `gpt-*`/`o[1-9]-*`).
-#   GITHUB_TOKEN       — auto-provided by Actions, no setup needed.
-# Ollama runs locally on the runner; no secret needed for `ollama/...`.
+# This copy TRACKS SPINWRIGHT'S DEFAULT BRANCH (`@main`) for iterating on
+# spinwright itself: `uses:` and `spinwright_install_spec` both point at
+# `main` so the workflow and the installed package stay in step. For stable
+# use, pin both to a release instead (see spinwright's
+# examples/github-action.yml).
 #
-# Customization:
-#   - Replace `OWNER` (twice) with the GitHub org/user that hosts the
-#     spinwright fork you trust.
-#   - Pin the `@ref` to a release tag (e.g. `@v0.1.0`) in production so
-#     pipeline updates don't silently change CI behavior.
-#   - Once spinwright is on PyPI, drop the `spinwright_install_spec` line.
+# Required repository secrets (only the ones for the chosen models; the
+# supervisor and worker may use different providers):
+#   ANTHROPIC_API_KEY  — `anthropic/...` (or bare `claude-*`); needed for the
+#                        defaults.
+#   OPENAI_API_KEY     — `openai/...` (or bare `gpt-*` / `o[1-9]-*`).
+#   OPENROUTER_API_KEY — `openrouter/<org>/<model>`.
+#   OLLAMA_API_KEY     — `ollama/...` on Ollama Cloud (the default endpoint).
+#   GITHUB_TOKEN       — auto-provided by Actions.
+#
+# Models: leave supervisor_model / worker_model blank for the defaults
+# (anthropic/claude-opus-5-5 supervisor, anthropic/claude-haiku-5-5 worker),
+# or set `model` to use one spec for both roles.
 
 name: spinwright
 
@@ -28,42 +33,56 @@ on:
         required: false
         default: ""
       test_path:
-        description: "Repo-relative test subset (e.g. static_frame/test/unit). Scopes both auto-selection AND the post-loop regression check."
+        description: "Repo-relative test subset. Scopes both auto-selection AND the post-loop regression check."
         required: false
         default: "static_frame/test/unit"
       requirements:
-        description: "Repo-relative path to a requirements file (e.g. requirements-test.txt)"
+        description: "Repo-relative path to a requirements file"
         required: false
         default: "requirements-dev-3_14.txt"
       extras:
         description: "Comma-separated optional extras (e.g. 'dev,test')"
         required: false
         default: ""
+      supervisor_model:
+        description: "Supervisor model: analysis, delegation, reviews (e.g. anthropic/claude-opus-5-5). Blank = default."
+        required: false
+        default: ""
+      worker_model:
+        description: "Worker model: writes code, runs tools (e.g. anthropic/claude-haiku-5-5, ollama/glm-5.2, openrouter/openai/gpt-5-mini). Blank = default."
+        required: false
+        default: ""
       model:
-        description: "Model spec (e.g. anthropic/claude-opus-4-7, openai/gpt-4o, ollama/llama3.1:8b). Blank = config default."
+        description: "Optional: one model spec for BOTH roles (the two fields above take precedence)."
         required: false
         default: ""
       always_publish:
-        description: "Open a PR even when no patch beats the metric (publishes the tested-but-unaccepted change + reasoning for review). Handy when comparing models."
+        description: "Open a PR even when no patch beats the metric (publishes the tested-but-unaccepted change + reasoning for review)."
         type: boolean
         required: false
         default: true
+
 jobs:
   optimize:
     uses: spinwright/spinwright/.github/workflows/optimize.yml@main
     with:
-      test:         ${{ inputs.test }}
-      test_path:    ${{ inputs.test_path }}
-      requirements: ${{ inputs.requirements }}
-      extras:       ${{ inputs.extras }}
-      model:        ${{ inputs.model }}
-      always_publish: ${{ inputs.always_publish }}
-      # Remove this line once `pip install spinwright` works.
+      test:             ${{ inputs.test }}
+      test_path:        ${{ inputs.test_path }}
+      requirements:     ${{ inputs.requirements }}
+      extras:           ${{ inputs.extras }}
+      supervisor_model: ${{ inputs.supervisor_model }}
+      worker_model:     ${{ inputs.worker_model }}
+      model:            ${{ inputs.model }}
+      always_publish:   ${{ inputs.always_publish }}
+      # Tracking spinwright's default branch: install the package from the
+      # same ref as the workflow above (the workflow's own default would
+      # install the latest PyPI release, which lags main).
       spinwright_install_spec: 'git+https://github.com/spinwright/spinwright.git@main'
+      # Self-hosted Ollama endpoint; omit to use Ollama Cloud.
+      # ollama_host: 'http://10.0.0.5:11434'
     secrets:
-      # Forward all three. Only the one matching your chosen model must be
-      # set as a repository secret. Local Ollama (default) needs none —
-      # hosted Ollama needs OLLAMA_API_KEY plus an `ollama_host` input.
+      # Forward all four; only the ones matching the chosen models must be set.
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
