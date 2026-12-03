@@ -710,7 +710,7 @@ def pivot_records_items_to_blocks(
                         arrays_key += 1
         fill_ilocs = list(iloc_not_found)
 
-    if len(fill_ilocs):
+    if fill_ilocs:
         # we did not fill all arrays and have values that need to be filled
         # order does not matter
         # mutate in place then make immutable

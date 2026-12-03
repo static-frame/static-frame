@@ -22,9 +22,7 @@ def setup() -> dict:
 
 def run(state: dict) -> None:
     f1 = state['f1']
-    state['result'] = f1.pivot(
-        index_fields=0, columns_fields=1, fill_value=-1, func=None
-    )
+    state['result'] = f1.pivot(index_fields=0, columns_fields=1, fill_value=-1, func=None)
 
 
 def verify(state: dict) -> None:
