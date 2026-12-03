@@ -405,6 +405,50 @@ def pivot_cross_reduce(
     return grid, index_labels, columns_labels
 
 
+def pivot_cross_scatter(
+    index_key: 'TNDArrayAny',
+    columns_key: 'TNDArrayAny',
+    data_arrays: tp.Sequence['TNDArrayAny'],
+    fill_value: tp.Any,
+    fill_value_dtype: 'TDtypeAny',
+) -> tp.Optional[tp.Tuple[tp.List['TNDArrayAny'], 'TNDArrayAny']]:
+    """Single-pass fast path for a func-less 1-index x 1-columns pivot with any number of data fields. Returns (arrays, columns_labels) where arrays are ordered by column label then data field, or None if the fast path does not apply."""
+    for key in (index_key, columns_key):
+        if key.dtype.kind == DTYPE_FLOAT_KIND and np.isnan(key).any():
+            return None
+        if key.dtype.kind in ('M', 'm') and np.isnat(key).any():
+            return None
+    try:
+        index_labels, index_codes = factorize(index_key, sort=True)
+        columns_labels, columns_codes = factorize(columns_key, sort=True)
+    except TypeError:
+        return None
+    n_index = len(index_labels)
+    n_columns = len(columns_labels)
+    combined = index_codes.astype(np.intp) * n_columns + columns_codes
+    counts = np.bincount(combined, minlength=n_index * n_columns)
+    if (counts > 1).any():
+        raise RuntimeError(
+            'pivot requires aggregation of values; provide a `func` argument.'
+        )
+    present = counts.reshape(n_index, n_columns) > 0
+    arrays = []
+    for col in range(n_columns):
+        mask = columns_codes == col
+        ilocs = index_codes[mask]
+        absent = ~present[:, col]
+        has_fill = absent.any()
+        for data in data_arrays:
+            dtype = resolve_dtype(data.dtype, fill_value_dtype) if has_fill else data.dtype
+            out = np.empty(n_index, dtype=dtype)
+            if has_fill:
+                out[absent] = fill_value
+            out[ilocs] = data[mask]
+            out.flags.writeable = False
+            arrays.append(out)
+    return arrays, columns_labels
+
+
 def pivot_records_group(
     blocks: TypeBlocks,
     group_key: tp.List[int] | int,
@@ -1050,6 +1094,34 @@ def pivot_core(
                     own_index=True,
                     own_columns=True,
                 )
+
+    # fast path: func-less 1 index x 1 columns pivot, scatter values in one pass
+    if func_no and index_depth == 1 and len(columns_fields) == 1:
+        scatter = pivot_cross_scatter(
+            blocks._extract_array_column(index_fields_iloc[0]),
+            blocks._extract_array_column(columns_fields_iloc[0]),
+            [blocks._extract_array_column(i) for i in data_fields_iloc],
+            fill_value,
+            fill_value_dtype,
+        )
+        if scatter is not None:
+            arrays, columns_labels = scatter
+            columns_collected: tp.List[TLabel] = []
+            for label in columns_labels:
+                columns_collected.extend(
+                    extrapolate_column_fields(
+                        columns_fields, (label,), data_fields, func_fields
+                    )
+                )
+            return frame.__class__(
+                TypeBlocks.from_blocks(arrays),
+                index=index_outer,
+                columns=columns_ctor(columns_collected),  # pyright: ignore
+
+                own_data=True,
+                own_index=True,
+                own_columns=True,
+            )
 
     # collect subframes based on an index of tuples and columns of tuples (if depth > 1)
     sub_blocks = []
