@@ -618,29 +618,48 @@ def pivot_records_items_to_blocks(
     # try to use the dtype specified; fill values at end if necessary
     # collect all possible ilocs, and remove as observed; if any remain, we have fill targets
     iloc_not_found: tp.Set[int] = set(range(len(index_outer)))
-    # each group forms a row, each label a value in the index
-    for label, field_values in pivot_records_group(
-        blocks, group_key, data_fields_iloc, kind
-    ):
-        iloc: int = index_outer._loc_to_iloc(label)  # type: ignore
-        iloc_not_found.remove(iloc)
-        if func_no:
-            if len(field_values[0]) != 1:
-                raise RuntimeError(
-                    'pivot requires aggregation of values; provide a `func` argument.'
-                )
-            for arrays_key, values in enumerate(field_values):
-                # equivalent to extracting a row, without forcing type consolidation
-                arrays[arrays_key][iloc] = values[0]
-        elif func_single:
-            for arrays_key, values in enumerate(field_values):
-                arrays[arrays_key][iloc] = func_single(values)
+    if func_no:
+        # no aggregation: each row must map to a unique index label; scatter directly
+        if group_depth == 1:
+            keys = blocks._extract_array_column(group_key)  # type: ignore[arg-type]
+            if keys.dtype == DTYPE_BOOL:
+                # a Boolean array would be interpreted as a selection mask
+                ilocs = [index_outer._loc_to_iloc(k) for k in keys]  # type: ignore
+            else:
+                ilocs = index_outer._loc_to_iloc(keys).tolist()  # type: ignore
         else:
-            arrays_key = 0
-            for values in field_values:
-                for _, func in func_map:
-                    arrays[arrays_key][iloc] = func(values)
-                    arrays_key += 1
+            keys = zip(*(blocks._extract_array_column(i) for i in group_fields_iloc))
+            ilocs = [index_outer._loc_to_iloc(k) for k in keys]  # type: ignore
+        if len(set(ilocs)) != len(ilocs):
+            raise RuntimeError(
+                'pivot requires aggregation of values; provide a `func` argument.'
+            )
+        iloc_not_found.difference_update(ilocs)
+        if len(ilocs):
+            for arrays_key, f in enumerate(data_fields_iloc):
+                values = blocks._extract_array_column(f)
+                array = arrays[arrays_key]
+                if array.__class__ is np.ndarray:
+                    array[ilocs] = values
+                else:  # list
+                    for iloc, v in zip(ilocs, values):
+                        array[iloc] = v
+    else:
+        # each group forms a row, each label a value in the index
+        for label, field_values in pivot_records_group(
+            blocks, group_key, data_fields_iloc, kind
+        ):
+            iloc: int = index_outer._loc_to_iloc(label)  # type: ignore
+            iloc_not_found.remove(iloc)
+            if func_single:
+                for arrays_key, values in enumerate(field_values):
+                    arrays[arrays_key][iloc] = func_single(values)
+            else:
+                arrays_key = 0
+                for values in field_values:
+                    for _, func in func_map:
+                        arrays[arrays_key][iloc] = func(values)
+                        arrays_key += 1
 
     if iloc_not_found:
         # we did not fill all arrays and have values that need to be filled
@@ -920,14 +939,14 @@ def pivot_core(
         )
 
     dtype_single: TDtypeAny | None
-    dtype_map = frame.dtypes  # returns a Series
-
     dtypes_per_data_fields: tp.Tuple[TDtypeAny | None, ...]
     if func_no:
-        dtypes_per_data_fields = tuple(dtype_map[field] for field in data_fields)
+        block_dtypes = frame._blocks.dtypes
+        dtypes_per_data_fields = tuple(block_dtypes[i] for i in data_fields_iloc)
         if data_fields_len == 1:
-            dtype_single = dtype_map[data_fields[0]]
+            dtype_single = dtypes_per_data_fields[0]
     else:
+        dtype_map = frame.dtypes  # returns a Series
         dtypes_per_data_fields = tuple(
             pivot_records_dtypes(
                 dtype_map=dtype_map,
