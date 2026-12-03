@@ -20,8 +20,7 @@
 #   GITHUB_TOKEN       — auto-provided by Actions.
 #
 # Models: leave supervisor_model / worker_model blank for the defaults
-# (anthropic/claude-opus-5-5 supervisor, anthropic/claude-haiku-5-5 worker),
-# or set `model` to use one spec for both roles.
+# (anthropic/claude-opus-5-5 supervisor, anthropic/claude-haiku-5-5 worker).
 
 name: spinwright
 
@@ -52,10 +51,6 @@ on:
         description: "Worker model: writes code, runs tools (e.g. anthropic/claude-haiku-5-5, ollama/glm-5.2, openrouter/openai/gpt-5-mini). Blank = default."
         required: false
         default: ""
-      model:
-        description: "Optional: one model spec for BOTH roles (the two fields above take precedence)."
-        required: false
-        default: ""
       always_publish:
         description: "Open a PR even when no patch beats the metric (publishes the tested-but-unaccepted change + reasoning for review)."
         type: boolean
@@ -72,7 +67,6 @@ jobs:
       extras:           ${{ inputs.extras }}
       supervisor_model: ${{ inputs.supervisor_model }}
       worker_model:     ${{ inputs.worker_model }}
-      model:            ${{ inputs.model }}
       always_publish:   ${{ inputs.always_publish }}
       # Tracking spinwright's default branch: install the package from the
       # same ref as the workflow above (the workflow's own default would
