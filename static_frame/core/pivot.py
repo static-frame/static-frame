@@ -23,6 +23,7 @@ from static_frame.core.util import (
     DTYPE_BOOL,
     DTYPE_BOOL_KIND,
     DTYPE_FLOAT_KIND,
+    DTYPE_INT_DEFAULT,
     DTYPE_INT_KINDS,
     DTYPE_OBJECT,
     DTYPE_STR_KINDS,
@@ -405,6 +406,32 @@ def pivot_cross_reduce(
     return grid, index_labels, columns_labels
 
 
+def _pivot_records_sorted(
+    blocks: TypeBlocks,
+    group_key: tp.List[int] | int,
+    data_fields_iloc: tp.Sequence[int],
+    kind: TSortKinds,
+) -> tp.Optional[
+    tp.Tuple[
+        'TNDArrayAny',
+        tp.List[slice],
+        bool,
+        tp.List['TNDArrayAny'],
+    ]
+]:
+    """Return (group_source, transition_slices, group_to_tuple, data_columns) after sorting by group_key, or None if the key is not sortable (TypeError)."""
+    try:
+        # sort rows so that each group occupies a contiguous span
+        sorted_blocks, _ = blocks.sort(key=group_key, axis=1, kind=kind)
+    except TypeError:
+        return None
+    group_source = sorted_blocks._extract_array(column_key=group_key)
+    transition_slices, group_to_tuple = transition_slices_from_group(group_source)
+    # extract each data column from the sorted blocks exactly once
+    data_columns = [sorted_blocks._extract_array_column(f) for f in data_fields_iloc]
+    return group_source, list(transition_slices), group_to_tuple, data_columns
+
+
 def pivot_records_group(
     blocks: TypeBlocks,
     group_key: tp.List[int] | int,
@@ -424,19 +451,14 @@ def pivot_records_group(
     if blocks._index.shape[0] == 0 or blocks._index.shape[1] == 0:  # zero-sized
         return
 
-    try:
-        # sort rows so that each group occupies a contiguous span
-        sorted_blocks, _ = blocks.sort(key=group_key, axis=1, kind=kind)
-    except TypeError:
+    sorted_result = _pivot_records_sorted(blocks, group_key, data_fields_iloc, kind)
+    if sorted_result is None:
         # heterogeneous / unsortable key: preserve match-based grouping
         for label, _, part in group_match(blocks, axis=0, key=group_key):
             yield label, [part._extract_array_column(f) for f in data_fields_iloc]
         return
 
-    group_source = sorted_blocks._extract_array(column_key=group_key)
-    transition_slices, group_to_tuple = transition_slices_from_group(group_source)
-    # extract each data column from the sorted blocks exactly once
-    data_columns = [sorted_blocks._extract_array_column(f) for f in data_fields_iloc]
+    group_source, transition_slices, group_to_tuple, data_columns = sorted_result
     if group_to_tuple:
         for slc in transition_slices:
             yield (
@@ -615,37 +637,82 @@ def pivot_records_items_to_blocks(
         else:
             arrays.append(np.empty(len(index_outer), dtype=dtype))
 
-    # try to use the dtype specified; fill values at end if necessary
-    # collect all possible ilocs, and remove as observed; if any remain, we have fill targets
-    iloc_not_found: tp.Set[int] = set(range(len(index_outer)))
-    # each group forms a row, each label a value in the index
-    for label, field_values in pivot_records_group(
-        blocks, group_key, data_fields_iloc, kind
-    ):
-        iloc: int = index_outer._loc_to_iloc(label)  # type: ignore
-        iloc_not_found.remove(iloc)
+    # batched path: single group key, sortable; assign by group-level arrays
+    batched: tp.Optional[tp.Any] = None
+    if group_depth == 1 and blocks._index.shape[0] and blocks._index.shape[1]:
+        sorted_result = _pivot_records_sorted(blocks, group_key, data_fields_iloc, kind)
+        if sorted_result is not None and not sorted_result[2]:
+            batched = sorted_result
+
+    if batched is not None:
+        group_source, transition_slices, _, data_columns = batched
+        starts = np.fromiter(
+            (s.start for s in transition_slices),
+            dtype=DTYPE_INT_DEFAULT,
+            count=len(transition_slices),
+        )
+        ilocs = np.asarray(index_outer._loc_to_iloc(group_source[starts]))
+        found = np.zeros(len(index_outer), dtype=DTYPE_BOOL)
+        found[ilocs] = True
+        fill_ilocs: tp.Any = np.nonzero(~found)[0]
+
         if func_no:
-            if len(field_values[0]) != 1:
+            if len(transition_slices) != len(group_source):
+                # some group has != 1 row
                 raise RuntimeError(
                     'pivot requires aggregation of values; provide a `func` argument.'
                 )
-            for arrays_key, values in enumerate(field_values):
-                # equivalent to extracting a row, without forcing type consolidation
-                arrays[arrays_key][iloc] = values[0]
+            for arrays_key, column in enumerate(data_columns):
+                array = arrays[arrays_key]
+                if array.__class__ is np.ndarray:
+                    array[ilocs] = column
+                else:  # list (dtype None): keep element objects as before
+                    for i, v in zip(ilocs.tolist(), column):
+                        array[i] = v
         elif func_single:
-            for arrays_key, values in enumerate(field_values):
-                arrays[arrays_key][iloc] = func_single(values)
+            for i, slc in zip(ilocs.tolist(), transition_slices):
+                for arrays_key, column in enumerate(data_columns):
+                    arrays[arrays_key][i] = func_single(column[slc])
         else:
-            arrays_key = 0
-            for values in field_values:
-                for _, func in func_map:
-                    arrays[arrays_key][iloc] = func(values)
-                    arrays_key += 1
+            for i, slc in zip(ilocs.tolist(), transition_slices):
+                arrays_key = 0
+                for column in data_columns:
+                    values = column[slc]
+                    for _, func in func_map:
+                        arrays[arrays_key][i] = func(values)
+                        arrays_key += 1
+    else:
+        # try to use the dtype specified; fill values at end if necessary
+        # collect all possible ilocs, and remove as observed; if any remain, we have fill targets
+        iloc_not_found: tp.Set[int] = set(range(len(index_outer)))
+        # each group forms a row, each label a value in the index
+        for label, field_values in pivot_records_group(
+            blocks, group_key, data_fields_iloc, kind
+        ):
+            iloc: int = index_outer._loc_to_iloc(label)  # type: ignore
+            iloc_not_found.remove(iloc)
+            if func_no:
+                if len(field_values[0]) != 1:
+                    raise RuntimeError(
+                        'pivot requires aggregation of values; provide a `func` argument.'
+                    )
+                for arrays_key, values in enumerate(field_values):
+                    # equivalent to extracting a row, without forcing type consolidation
+                    arrays[arrays_key][iloc] = values[0]
+            elif func_single:
+                for arrays_key, values in enumerate(field_values):
+                    arrays[arrays_key][iloc] = func_single(values)
+            else:
+                arrays_key = 0
+                for values in field_values:
+                    for _, func in func_map:
+                        arrays[arrays_key][iloc] = func(values)
+                        arrays_key += 1
+        fill_ilocs = list(iloc_not_found)
 
-    if iloc_not_found:
+    if len(fill_ilocs):
         # we did not fill all arrays and have values that need to be filled
         # order does not matter
-        fill_ilocs = list(iloc_not_found)
         # mutate in place then make immutable
         for arrays_key in range(len(arrays)):
             array = arrays[arrays_key]
