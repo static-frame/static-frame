@@ -68,6 +68,9 @@ jobs:
       supervisor_model: ${{ inputs.supervisor_model }}
       worker_model:     ${{ inputs.worker_model }}
       always_publish:   ${{ inputs.always_publish }}
+      # Format spinwright's changes with the repo's own tooling before the PR
+      # (nox and ruff come from requirements-dev, installed into the workspace).
+      format_command:   'nox -s format'
       # Tracking spinwright's default branch: install the package from the
       # same ref as the workflow above (the workflow's own default would
       # install the latest PyPI release, which lags main).
