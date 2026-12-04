@@ -68,10 +68,12 @@ jobs:
       supervisor_model: ${{ inputs.supervisor_model }}
       worker_model:     ${{ inputs.worker_model }}
       always_publish:   ${{ inputs.always_publish }}
-      # Fix lint and format spinwright's changes (patches and harness) with the
-      # repo's own tooling before the PR, so `nox -s quality` passes; nox and
-      # ruff come from requirements-dev, installed into the workspace.
-      format_command:   'ruff check --fix --exit-zero && nox -s format'
+      # The repo's own formatting and lint (from requirements-dev, installed
+      # into the workspace) on spinwright's changes, so `nox -s quality` passes.
+      # Lint is check-only: findings go back to the worker to fix before the
+      # candidate is measured (ruff's autofix once broke a NumPy check).
+      format_command:   'nox -s format'
+      lint_command:     'ruff check --output-format concise'
       # Tracking spinwright's default branch: install the package from the
       # same ref as the workflow above (the workflow's own default would
       # install the latest PyPI release, which lags main).
