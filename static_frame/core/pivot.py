@@ -616,14 +616,22 @@ def pivot_records_items_to_blocks(
             arrays.append(np.empty(len(index_outer), dtype=dtype))
 
     # try to use the dtype specified; fill values at end if necessary
-    # collect all possible ilocs, and remove as observed; if any remain, we have fill targets
-    iloc_not_found: tp.Set[int] = set(range(len(index_outer)))
+    # map labels to ilocs once; found labels are popped, so remaining dict values are fill targets
+    # 1D index: iterate the label array directly (avoids a Python generator); IndexHierarchy yields tuples
+    index_labels = index_outer.values if index_outer.ndim == 1 else index_outer
+    label_to_iloc: tp.Dict[TLabel, int] = dict(zip(index_labels, range(len(index_outer))))
+    # labels that required coercion via _loc_to_iloc (not present as popped keys)
+    ilocs_fallback: tp.List[int] = []
     # each group forms a row, each label a value in the index
     for label, field_values in pivot_records_group(
         blocks, group_key, data_fields_iloc, kind
     ):
-        iloc: int = index_outer._loc_to_iloc(label)  # type: ignore
-        iloc_not_found.remove(iloc)
+        try:
+            iloc = label_to_iloc.pop(label)
+        except (KeyError, TypeError):
+            # fall back for labels needing coercion (e.g. datetime units, NaN)
+            iloc = index_outer._loc_to_iloc(label)  # type: ignore
+            ilocs_fallback.append(iloc)
         if func_no:
             if len(field_values[0]) != 1:
                 raise RuntimeError(
@@ -642,6 +650,10 @@ def pivot_records_items_to_blocks(
                     arrays[arrays_key][iloc] = func(values)
                     arrays_key += 1
 
+    # positions not observed: remaining dict values, minus any filled via the fallback path
+    iloc_not_found = label_to_iloc.values()
+    if ilocs_fallback:
+        iloc_not_found = set(iloc_not_found).difference(ilocs_fallback)
     if iloc_not_found:
         # we did not fill all arrays and have values that need to be filled
         # order does not matter
