@@ -100,6 +100,19 @@ def test_series_ih1() -> None:
     # y1 = proc2(s1) # error: Argument of type "Series[IndexDate, float64]" cannot be assigned to parameter "x" of type "Series[Index[int64], float64]" in function "proc2"
 
 
+def test_series_index_a() -> None:
+    s1: TSeries1 = sf.Series(
+        (10, 20, np.nan), index=sf.IndexDate(('2022-01-01', '2022-01-02', '2022-01-03'))
+    )
+
+    def proc(x: TSeries1) -> sf.IndexDate:
+        return x.index
+
+    idx: sf.IndexDate = proc(s1)
+    post = s1.index.astype(str)
+    assert len(post) == 3
+
+
 # NOTE: tested and shown that neither beartype or typeguard work for these nested containers
 # def test_alt_checkers() -> None:
 
