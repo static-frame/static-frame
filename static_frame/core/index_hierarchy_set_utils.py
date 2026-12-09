@@ -284,7 +284,10 @@ def index_hierarchy_intersection(
         next_encodings = get_encodings(filtered_indices.pop())
 
         # 4. Find the iterative intersection for each encodings.
-        intersection_encodings = intersect1d(intersection_encodings, next_encodings)
+        # Encodings of an IndexHierarchy are unique (labels are unique), and the intersection of unique arrays is unique, so we can skip the costly uniqueness pass.
+        intersection_encodings = intersect1d(
+            intersection_encodings, next_encodings, assume_unique=True
+        )
 
         if not intersection_encodings.size:
             # 4.a. If the intermediate intersection is ever empty, the end result must be empty
