@@ -20,7 +20,7 @@
 #   GITHUB_TOKEN       — auto-provided by Actions.
 #
 # Models: leave supervisor_model / worker_model blank for the defaults
-# (anthropic/claude-opus-5-5 supervisor, anthropic/claude-haiku-5-5 worker).
+# (anthropic/claude-opus-5-6 supervisor, anthropic/claude-haiku-5-5 worker).
 
 name: spinwright
 
@@ -44,7 +44,7 @@ on:
         required: false
         default: ""
       supervisor_model:
-        description: "Supervisor model: analysis, delegation, reviews (e.g. anthropic/claude-opus-5-5). Blank = default."
+        description: "Supervisor model: analysis, delegation, reviews (e.g. anthropic/claude-opus-5-6). Blank = default."
         required: false
         default: ""
       worker_model:
