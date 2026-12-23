@@ -2366,14 +2366,14 @@ class Series(ContainerOperand, tp.Generic[TVIndex, TVDtype]):
     # ---------------------------------------------------------------------------
 
     @property
-    def index(self) -> IndexBase:
+    def index(self) -> TVIndex:
         """
         The index instance assigned to this container.
 
         Returns:
             :obj:`static_frame.Index`
         """
-        return self._index
+        return self._index  # type: ignore[return-value]
 
     # ---------------------------------------------------------------------------
     # dictionary-like interface
