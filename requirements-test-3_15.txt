@@ -16,5 +16,5 @@ pandas==3.1.0
 xlsxwriter==3.3.0
 openpyxl==3.1.5
 xarray==2026.9.0
-pyarrow==26.0.0
+pyarrow==26.0.1
 frame-fixtures==1.1.0
